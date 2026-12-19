@@ -623,7 +623,7 @@
     $('cliCont').textContent = `${lista.length} exibidos · ${nAt} ativos · ${st.clientes.length - nAt} inativos`;
     $('cliTab').innerHTML = `<tr><th>Código</th><th>Nome</th><th>Cidade</th><th>Frequência</th><th class="n">kg</th><th>Última coleta</th><th>Próximas (plano)</th><th>Local</th><th></th></tr>` +
       lista.slice(0, 600).map(c => `<tr style="${c.ativo ? '' : 'opacity:.6'}"><td>${esc(c.id)}</td><td>${esc(c.nome)}${!c.ativo && c.motivoInativo ? `<div class="small muted">${esc(c.motivoInativo)}</div>` : ''}</td><td>${esc(c.cidade)}</td>
-        <td>${esc(M.FREQ[c.freq]?.nome)}${c.tol !== null && c.tol !== '' && c.tol !== undefined ? ` (±${c.tol})` : ''}</td><td class="n">${fmtN(c.kg, 1)}</td>
+        <td>${esc(M.FREQ[c.freq]?.nome)}${c.tol !== null && c.tol !== '' && c.tol !== undefined ? ` (±${c.tol})` : ''}${diasFixosTxt(c)}</td><td class="n">${fmtN(c.kg, 1)}</td>
         <td>${c.ultimaColeta ? M.fmtData(c.ultimaColeta) : (c.inicio ? 'início ' + M.fmtData(c.inicio) : '—')}</td>
         <td class="small">${(prox.get(c.id) || []).slice(0, 3).map(M.fmtCurto).join(', ') || '—'}</td>
         <td class="small">${geoTxt(c)}</td>
@@ -634,6 +634,17 @@
       c.ativo = !c.ativo; c.ativoManual = c.ativo; c.motivoInativo = c.ativo ? '' : 'Inativado manualmente';
       marcarDesatualizado(); renderClientes(); renderCabecalho();
     });
+  }
+  const DIAS_FIXOS_OPC = [1, 2, 3, 4, 5, 6];
+  function txtDias(ds) { return ds.map(w => M.DIAS_SEM[w]).join(', '); }
+  function diasFixosTxt(c) {
+    const fx = M.diasFixosDe(c, st.params);
+    if (!fx) return '';
+    return fx.origem === 'cliente' ? ' · <b>' + txtDias(fx.dias) + '</b>' : ' · <span class="muted" title="dias fixos da cidade">' + txtDias(fx.dias) + '</span>';
+  }
+  function dicaDias(c) {
+    const r = M.diasFixosDe(Object.assign({}, c, { diasFixos: [] }), st.params);
+    return 'Em branco: ' + (r ? 'dias da cidade (' + txtDias(r.dias) + ')' : 'livre para o otimizador');
   }
   let mapaEd = null;
   function editarCliente(id) {
@@ -646,6 +657,8 @@
       <label class="f">Tipo<select id="ceTipo"><option value="saude" ${c.tipo === 'saude' ? 'selected' : ''}>saúde</option><option value="industrial" ${c.tipo === 'industrial' ? 'selected' : ''}>industrial</option></select></label>
       <label class="f">Frequência<select id="ceFreq">${Object.entries(M.FREQ).map(([k, f]) => `<option value="${k}" ${k === c.freq ? 'selected' : ''}>${f.nome}</option>`).join('')}</select></label>
       <label class="f">Tolerância ± dias<input id="ceTol" type="number" min="0" value="${c.tol === null || c.tol === undefined ? '' : c.tol}" placeholder="padrão ${M.FREQ[c.freq]?.tol}" style="width:90px"></label>
+      <div class="f">Dias fixos da coleta<div class="row" style="gap:8px">${DIAS_FIXOS_OPC.map(w => `<label class="small"><input type="checkbox" data-cedia="${w}" ${(c.diasFixos || []).includes(w) ? 'checked' : ''}> ${M.DIAS_SEM[w]}</label>`).join('')}</div>
+        <span class="small muted">${dicaDias(c)}</span></div>
       <label class="f">kg/coleta<input id="ceKg" type="number" value="${c.kg}" style="width:90px"></label>
       <label class="f">Tempo de parada (min)<input id="ceSvc" type="number" step="any" value="${c.servico === null || c.servico === undefined ? '' : c.servico}" placeholder="padrão ${st.params.tempoParada}" style="width:110px"></label>
       <label class="f">Última coleta<input id="ceUlt" type="date" value="${c.ultimaColeta || ''}"></label>
@@ -671,6 +684,8 @@
       c.nome = $('ceNome').value; c.cidade = $('ceCid').value; c.tipo = $('ceTipo').value; c.freq = $('ceFreq').value;
       c.tol = $('ceTol').value === '' ? null : Number($('ceTol').value); c.kg = Number($('ceKg').value); c.servico = $('ceSvc').value === '' ? null : Number($('ceSvc').value);
       c.ultimaColeta = $('ceUlt').value || null;
+      const dfx = [...box.querySelectorAll('[data-cedia]')].filter(e => e.checked).map(e => Number(e.dataset.cedia));
+      if (dfx.length) c.diasFixos = dfx; else delete c.diasFixos;
       const la = parseFloat($('ceLat').value), ln = parseFloat($('ceLng').value);
       if (isFinite(la) && isFinite(ln) && (movido || la !== c.lat || ln !== c.lng)) { c.lat = la; c.lng = ln; c.geoPrecisao = 'manual'; }
       if (c.ativo !== $('ceAtivo').checked) { c.ativo = $('ceAtivo').checked; c.ativoManual = c.ativo; c.motivoInativo = c.ativo ? '' : 'Inativado manualmente'; }
@@ -721,12 +736,13 @@
 
   function candidatos(c, prob) {
     const cal = M.calendario(st);
-    const ok = (s) => cal.diaUtilCliente(s, c.cidade);
+    const fx = M.diasFixosDe(c, st.params);
+    const ok = (s) => cal.diaUtilCliente(s, c.cidade) && (!fx || fx.dias.includes(M.wday(M.dnum(s))));
     const dias = prob.dias, idx = new Map(dias.map((d, i) => [d, i]));
     const out = [];
     if (c.freq === '2x') {
-      M.PADROES_2X.forEach(pad => {
-        const util = (n) => ok(M.dstr(n)) && idx.has(M.dstr(n));
+      M.padroes2x(fx ? fx.dias : null).forEach(pad => {
+        const util = (n) => cal.diaUtilCliente(M.dstr(n), c.cidade) && idx.has(M.dstr(n));
         const ds = M.diasPadrao2x(pad, M.dnum(dias[0]), M.dnum(dias[dias.length - 1]), util, st.params.sabado).map(n => idx.get(M.dstr(n)));
         out.push({ rotulo: pad.map(w => M.DIAS_SEM[w]).join(' e '), inicio: null, days: ds });
       });
@@ -930,10 +946,33 @@
     const p = st.params;
     $('cfgParams').innerHTML = `<div class="grid" style="grid-template-columns:1fr 1fr;gap:8px">${CAMPOS.map(([k, l, t]) =>
       `<label class="f">${l}<input data-cf="${k}" type="${t}" ${t === 'checkbox' ? (p[k] ? 'checked' : '') : `value="${esc(p[k])}"`} ${t === 'number' ? 'step="any"' : ''}></label>`).join('')}</div>
-      <p class="small muted">Tolerâncias padrão: semanal ±1, quinzenal ±2, mensal ±4, bimestral ±6 dias (ajustáveis por cliente). 2x/semana usa seg+qui ou ter+sex.
+      <p class="small muted">Tolerâncias padrão: semanal ±1, quinzenal ±2, mensal ±4, bimestral ±6 dias (ajustáveis por cliente). 2x/semana: seg+qua, ter+qui ou qua+sex (ou os dias fixos do cliente ou da cidade).
       Garagem: ${esc(st.garagem.endereco)} (${st.garagem.lat}, ${st.garagem.lng}).</p>`;
     renderDistInfo();
+    renderDiasCidade();
   }
+  function renderDiasCidade() {
+    const regras = st.params.diasCidade || (st.params.diasCidade = []);
+    const nCli = (r) => st.clientes.filter(c => c.ativo && M.normCidade(c.cidade) === M.normCidade(r.cidade)).length;
+    $('dcTab').innerHTML = regras.length ? `<tr><th>Cidade</th><th>Dias da semana</th><th class="n">Clientes ativos</th><th></th></tr>` + regras.map((r, i) => `<tr><td>${esc(r.cidade)}</td>
+      <td style="white-space:nowrap">${DIAS_FIXOS_OPC.map(w => `<label class="small" style="margin-right:6px"><input type="checkbox" data-dcr="${i}" data-dcw="${w}" ${(r.dias || []).includes(w) ? 'checked' : ''}> ${M.DIAS_SEM[w]}</label>`).join('')}</td>
+      <td class="n">${nCli(r)}</td>
+      <td style="white-space:nowrap"><button class="x" data-dcx="${i}">✕</button></td></tr>`).join('')
+      : '<tr><td class="muted">Nenhuma cidade com dias fixos.</td></tr>';
+    $('dcTab').querySelectorAll('[data-dcw]').forEach(e => e.onchange = () => {
+      const r = regras[Number(e.dataset.dcr)], w = Number(e.dataset.dcw);
+      r.dias = e.checked ? [...new Set((r.dias || []).concat([w]))].sort() : (r.dias || []).filter(x => x !== w);
+      marcarDesatualizado(); renderDiasCidade();
+    });
+    $('dcTab').querySelectorAll('[data-dcx]').forEach(b => b.onclick = () => { regras.splice(Number(b.dataset.dcx), 1); marcarDesatualizado(); renderDiasCidade(); });
+  }
+  $('dcAdd').onclick = () => {
+    const cid = $('dcCid').value.trim();
+    if (!cid) return;
+    const regras = st.params.diasCidade || (st.params.diasCidade = []);
+    if (regras.some(r => M.normCidade(r.cidade) === M.normCidade(cid))) return alerta('Essa cidade já está na lista.');
+    regras.push({ cidade: cid, dias: [] }); $('dcCid').value = ''; marcarDesatualizado(); renderDiasCidade();
+  };
   function renderFeriados() {
     $('ferTab').innerHTML = `<tr><th>Data</th><th>Nome</th><th>Cidade</th><th></th></tr>` + st.feriados.map((f, i) => `<tr><td>${M.fmtCurto(f.data)}/${f.data.slice(0, 4)}</td><td>${esc(f.nome)}</td><td>${esc(f.cidade || 'nacional')}</td><td><button class="x" data-fr="${i}">✕</button></td></tr>`).join('');
     $('ferTab').querySelectorAll('[data-fr]').forEach(b => b.onclick = () => { st.feriados.splice(Number(b.dataset.fr), 1); marcarDesatualizado(); renderFeriados(); });

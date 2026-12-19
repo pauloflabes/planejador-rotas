@@ -153,6 +153,7 @@
         if (ant.lat && ant.geoPrecisao && chaveEndereco(ant) === chaveEndereco(novo)) { novo.lat = ant.lat; novo.lng = ant.lng; novo.geoPrecisao = ant.geoPrecisao; }
         if (ant.tol !== null && ant.tol !== undefined) novo.tol = ant.tol;
         if (ant.servico !== null && ant.servico !== undefined && ant.servico !== '') novo.servico = ant.servico;
+        if (Array.isArray(ant.diasFixos) && ant.diasFixos.length) novo.diasFixos = ant.diasFixos;
         if (ant.ativoManual !== undefined) { novo.ativo = ant.ativoManual; novo.ativoManual = ant.ativoManual; novo.motivoInativo = ant.ativoManual ? '' : 'Inativado manualmente'; }
       }
       clientes.push(novo);

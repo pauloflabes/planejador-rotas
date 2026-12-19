@@ -318,6 +318,11 @@ svg text { fill: var(--muted); font-size: 11px; }
       <div class="card"><h2>Distâncias</h2><div id="distInfo"></div>
         <div class="row" style="margin-top:8px"><button class="b" id="distCalc">Calcular distâncias pelas ruas (OSRM)</button><button class="b" id="distLimpar">Voltar à estimativa</button></div>
         <div class="bar" id="distBar" style="display:none"><div></div></div><div class="small muted" id="distProg"></div></div>
+      <div class="card"><h2>Dias fixos por cidade</h2>
+        <p class="small muted">Os clientes da cidade só são coletados nesses dias da semana (feriado nesse dia: outro dia útil da mesma semana).
+          Os dias fixos do próprio cliente (Clientes → editar) têm prioridade. Cidade fora da lista: livre para o otimizador.</p>
+        <div class="tbl"><table id="dcTab"></table></div>
+        <div class="row" style="margin-top:8px"><label class="f">Cidade<input id="dcCid" placeholder="ex.: Sacramento"></label><button class="b" id="dcAdd">Adicionar cidade</button></div></div>
       <div class="card"><h2>Backup e dados</h2>
         <div class="row"><button class="b" id="bkExport">Exportar arquivo (.json)</button>
           <label class="b">Importar arquivo<input type="file" id="bkImport" accept=".json" style="display:none"></label>
@@ -360,10 +365,10 @@ svg text { fill: var(--muted); font-size: 11px; }
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="js/solver.js?v=20261109b"></script>
-<script src="js/modelo.js?v=20261109b"></script>
-<script src="js/sync.js?v=20261109b"></script>
-<script src="js/importar.js?v=20261109b"></script>
-<script src="js/app.js?v=20261109b"></script>
+<script src="js/solver.js?v=20261110b"></script>
+<script src="js/modelo.js?v=20261110b"></script>
+<script src="js/sync.js?v=20261110b"></script>
+<script src="js/importar.js?v=20261110b"></script>
+<script src="js/app.js?v=20261110b"></script>
 </body>
 </html>

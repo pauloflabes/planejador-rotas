@@ -53,6 +53,30 @@
   };
   const PADROES_2X = [[1, 3], [2, 4], [3, 5]]; // seg+qua, ter+qui, qua+sex (o otimizador escolhe)
 
+  // Dias fixos da semana (1 = seg … 6 = sáb). Vale o do cliente; em branco, o da cidade (ex.: Araxá ter e sex);
+  // sem nenhum dos dois, o otimizador escolhe livremente. Feriado nesse dia: a coleta vai para outro dia útil do período.
+  const normCidade = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
+  const limparDias = (a) => (Array.isArray(a) ? [...new Set(a.map(Number).filter(w => w >= 1 && w <= 6))].sort((x, y) => x - y) : []);
+  function diasFixosDe(c, p) {
+    const proprio = limparDias(c.diasFixos);
+    const regra = ((p && p.diasCidade) || []).find(r => normCidade(r.cidade) === normCidade(c.cidade));
+    const daCidade = regra ? limparDias(regra.dias) : [];
+    if (proprio.length) return { dias: proprio, origem: 'cliente', cidade: daCidade.length ? daCidade : null };
+    return daCidade.length ? { dias: daCidade, origem: 'cidade' } : null;
+  }
+  // 2x com dias fixos: pares padrão dentro dos dias fixos; senão os próprios dias fixos (ex.: ter + sex)
+  function padroes2x(F) {
+    if (!F || !F.length) return PADROES_2X;
+    const dentro = PADROES_2X.filter(pd => pd.every(w => F.includes(w)));
+    if (dentro.length) return dentro;
+    const pares = [];
+    for (let i = 0; i < F.length; i++) for (let j = i + 1; j < F.length; j++) if (F[j] - F[i] >= 2) pares.push([F[i], F[j]]);
+    if (pares.length) return pares;
+    if (F.length >= 2) return [[F[0], F[1]]];
+    const com = PADROES_2X.filter(pd => pd.includes(F[0]));
+    return com.length ? com : [[F[0] > 3 ? F[0] - 3 : F[0], F[0] > 3 ? F[0] : F[0] + 3]];
+  }
+
   // ---------------------------------------------------------------- distâncias
   function haversine(a, b) {
     const R = 6371, toR = Math.PI / 180;
@@ -90,6 +114,11 @@
       if (p.tempoCompleto < 300) p.tempoCompleto = 300;
       if (p.tempoDiario < 60) p.tempoDiario = 60;
       st.migr3 = true;
+    }
+    if (!Array.isArray(p.diasCidade)) p.diasCidade = [];
+    if (!st.migr4) {  // Araxá: duas visitas por semana, terça e sexta
+      if (!p.diasCidade.some(r => normCidade(r.cidade) === 'araxa')) p.diasCidade.push({ cidade: 'Araxá', dias: [2, 5] });
+      st.migr4 = true;
     }
     st.veiculos.forEach(v => {
       if (!v.combustivel) v.combustivel = 'gasolina';
@@ -138,15 +167,15 @@
   // ---------------------------------------------------------------- calendário
   function calendario(st) {
     const p = st.params;
-    const base = (p.cidadeBase || '').toLowerCase();
+    const base = normCidade(p.cidadeBase);
     const ferFrota = new Map(), ferCidade = new Map();
     for (const f of st.feriados) {
-      const c = (f.cidade || '').trim().toLowerCase();
+      const c = normCidade(f.cidade);
       if (!c || c === base) ferFrota.set(f.data, f.nome);
       else { if (!ferCidade.has(c)) ferCidade.set(c, new Map()); ferCidade.get(c).set(f.data, f.nome); }
     }
     function diaUtilFrota(s) { const w = wday(dnum(s)); if (w === 0 || (w === 6 && !p.sabado)) return false; return !ferFrota.has(s); }
-    function diaUtilCliente(s, cidade) { if (!diaUtilFrota(s)) return false; const m = ferCidade.get((cidade || '').toLowerCase()); return !(m && m.has(s)); }
+    function diaUtilCliente(s, cidade) { if (!diaUtilFrota(s)) return false; const m = ferCidade.get(normCidade(cidade)); return !(m && m.has(s)); }
     function motivo(s) { const w = wday(dnum(s)); if (ferFrota.has(s)) return ferFrota.get(s); if (w === 0) return 'domingo'; if (w === 6 && !p.sabado) return 'sábado'; return ''; }
     return { diaUtilFrota, diaUtilCliente, motivo };
   }
@@ -373,6 +402,9 @@
       const prev = prevIdx.get(c.id) || [];
       const f = FREQ[c.freq];
       if (!f) continue;
+      const fixo = diasFixosDe(c, p);
+      const F = fixo ? fixo.dias : null;
+      const permitido = (n) => !F || F.includes(wday(n));
       if (c.freq === 'diario') {
         let ds = dias.map((s, i) => [s, i]).filter(([s]) => okDia(s)).map(x => x[1]);
         // avulsa: substitui a coleta diária daquele dia
@@ -393,7 +425,7 @@
         avs2x.forEach(x => { const de = semanaDe(x.ns[0]); x.bloco = [de, Math.min(de + 6, fim)]; x.subAlvo = x.ns[0]; });
         const util = (n) => okDia(dstr(n)) && idxDia.has(dstr(n));
         const opts = [];
-        for (const pad of PADROES_2X) {
+        for (const pad of padroes2x(F)) {
           let set = diasPadrao2x(pad, ini, fim, util, p.sabado);
           for (const x of avs2x) {
             const daSemana = set.filter(n => n >= x.bloco[0] && n <= x.bloco[1]);
@@ -465,8 +497,36 @@
         }
         let ds = [];
         const coletar = () => { ds = []; for (let x = lo; x <= hi; x++) { const s = dstr(x); if (okDia(s) && idxDia.has(s)) ds.push(idxDia.get(s)); } };
-        coletar();
-        if (limitado) {
+        // Dias fixos: só os dias da semana combinados, perto da data-alvo e dentro do período.
+        // Se nenhum deles for útil (feriado), segue a regra normal e usa outro dia útil do período.
+        let noDiaFixo = false;
+        // fim do horizonte: o dia fixo do período fica depois do último dia planejado → a coleta entra na próxima otimização
+        if (F && limitado) {
+          const fimReal = a.per ? a.per.ate : segAlvo + 6;
+          let dentro = false, depois = false;
+          for (let x = Math.max(inicioBloco, ini); x <= fimReal; x++) {
+            if (!F.includes(wday(x)) || !cal.diaUtilFrota(dstr(x))) continue;
+            if (x <= fim) dentro = true; else depois = true;
+          }
+          if (!dentro && depois) continue;
+        }
+        // Dia fixo do cliente em feriado: tenta antes os dias da cidade (ex.: Araxá terça → sexta), sem viagem extra.
+        for (const G of F ? [F, fixo.cidade].filter(Boolean) : []) {
+          if (noDiaFixo) break;
+          const W = Math.max(a.tol, 3);
+          const de = limitado ? Math.max(inicioBloco, ini) : Math.max(alvo - W - 7, ini);
+          const ate = limitado ? fimBloco : Math.min(alvo + W + 7, fim);
+          const cand = [];
+          for (let x = de; x <= ate; x++) { const s = dstr(x); if (G.includes(wday(x)) && okDia(s) && idxDia.has(s)) cand.push(x); }
+          let sel = cand.filter(x => Math.abs(x - alvo) <= W);
+          if (!sel.length && cand.length) {
+            const dmin = Math.min(...cand.map(x => Math.abs(x - alvo)));
+            sel = cand.filter(x => Math.abs(x - alvo) === dmin).slice(0, 1);
+          }
+          if (sel.length) { ds = sel.map(x => idxDia.get(dstr(x))); lo = sel[0]; hi = sel[sel.length - 1]; noDiaFixo = true; }
+        }
+        if (!noDiaFixo) coletar();
+        if (noDiaFixo) { /* dia fixo encontrado */ } else if (limitado) {
           // sem dia útil na tolerância (feriados): usa o dia útil mais próximo do mesmo período
           for (let k = 1; !ds.length && k <= 31; k++) {
             for (const x of [alvo - k, alvo + k]) {
@@ -612,7 +672,7 @@
     return (nomes.length ? nomes.join(' / ') + ' - ' : '') + data;
   }
 
-  const api = { PARAMS_PADRAO, MOTORISTAS, descricaoRota, POR_CALENDARIO, alvosPorCalendario, periodoDe, diasPadrao2x, migrar, tempoDesloc, precoComb, servicoDe, temCoord, matrizIds, dnum, dstr, wday, fmtCurto, fmtData, DIAS_SEM, FREQ, PADROES_2X, feriadosPadrao, haversine, estimativa, estadoInicial, calendario, montarProblema, aplicarResultado, ultimoConfirmado, GARAGEM };
+  const api = { PARAMS_PADRAO, MOTORISTAS, descricaoRota, diasFixosDe, padroes2x, normCidade, POR_CALENDARIO, alvosPorCalendario, periodoDe, diasPadrao2x, migrar, tempoDesloc, precoComb, servicoDe, temCoord, matrizIds, dnum, dstr, wday, fmtCurto, fmtData, DIAS_SEM, FREQ, PADROES_2X, feriadosPadrao, haversine, estimativa, estadoInicial, calendario, montarProblema, aplicarResultado, ultimoConfirmado, GARAGEM };
   root.Modelo = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
