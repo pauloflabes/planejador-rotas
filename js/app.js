@@ -136,7 +136,7 @@
         if (!ps.length) return;
         const ms = Math.max(...ps.map(p => p.ms)), it = ps.reduce((s, p) => s + p.iter, 0), best = Math.min(...ps.map(p => p.best));
         $('mdBar').style.width = Math.min(100, 100 * ms / ps[0].limit).toFixed(0) + '%';
-        $('mdInfo').textContent = `${(ms / 1000).toFixed(0)} s de ${seg} s · ${k} rodada(s) em paralelo · ${fmtN(it)} iterações · melhor custo ${fmtR(best)}`;
+        $('mdInfo').textContent = `${(ms / 1000).toFixed(0)} s de ${seg} s · ${k} rodada(s) em paralelo · ${fmtN(it)} iterações · melhor pontuação ${fmtN(best)}`;
       });
       res.stats.montagemMs = Math.round(tMont);
       M.aplicarResultado(st, prob, res);
@@ -251,6 +251,7 @@
       ['Combustível previsto', fmtR(r.combustivel), `${fmtN(r.litros)} litros de combustível`],
       ['Distância total', fmtN(r.km) + ' km', `${fmtN(r.km / Math.max(1, r.nDias), 1)} km por dia útil`],
       ['Visitas programadas', fmtN(r.visitas), `${r.nDias} dias úteis`],
+      ...(r.uso ? [['Dias com veículo parado', fmtN(r.uso.parcial), r.uso.horas.map(x => `${esc(x.nome)}: ${fmtN(x.h / Math.max(1, r.nDias), 1)} h/dia`).join(' · ')]] : []),
       ['Custo por visita', fmtR(r.combustivel / Math.max(1, r.visitas)), 'só combustível'],
       ['Tempo de otimização', (s.ms / 1000).toFixed(1) + ' s', `${s.paralelas ? s.paralelas + ' rodadas em paralelo · ' : ''}${fmtN(s.iter)} iterações (melhor rodada)`],
     ];
@@ -302,11 +303,11 @@
     h.forEach((p, i) => { const px = x(p[0] / 1000), py = y(p[1]); d += i === 0 ? `M${px},${py}` : `H${px}V${py}`; });
     d += `H${x(xMax)}`;
     const tx = [0, xMax / 2, xMax].map(v => `<text x="${x(v)}" y="${H - 8}" text-anchor="middle">${v.toFixed(0)} s</text>`).join('');
-    const ty = [yMin, (yMin + yMax) / 2, yMax].map(v => `<text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmtR(v).replace('R$ ', 'R$')}</text><line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/>`).join('');
+    const ty = [yMin, (yMin + yMax) / 2, yMax].map(v => `<text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmtN(v)}</text><line x1="${L}" x2="${W - Rr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/>`).join('');
     const ultimo = h[h.length - 1][1], prim = h[0][1];
     return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Custo da melhor solução ao longo do tempo">${ty}${tx}
       <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2"/></svg>
-      <div class="small muted">Custo da melhor solução (combustível + penalidades) ao longo do tempo: de ${fmtR(prim)} para ${fmtR(ultimo)}.
+      <div class="small muted">Pontuação da melhor solução ao longo do tempo (quanto menor, melhor): de ${fmtN(prim)} para ${fmtN(ultimo)}. Soma o combustível e penalidades fictícias, como a do balanceamento; não é gasto em reais.
       Quando a curva fica plana, mais tempo quase não melhora o resultado.</div>`;
   }
 
@@ -801,15 +802,15 @@
     const top = lst.slice(0, 5);
     const vizinho = (t) => t >= 0 ? esc(nomeCli(prob.meta[t].clienteId)) : 'garagem';
     $('nvRes').innerHTML = `<h3>Melhores encaixes (${top.length} de ${lst.length} opções avaliadas em ${(ms / 1000).toFixed(1)} s)</h3>
-      <table><tr><th>Opção</th><th class="n">Visitas no horizonte</th><th class="n">km extra</th><th class="n">Custo extra/visita</th><th>1ª coleta</th><th></th></tr>
+      <table><tr><th>Opção</th><th class="n">Visitas no horizonte</th><th class="n">km extra</th><th class="n">Combustível extra/visita</th><th>1ª coleta</th><th></th></tr>
       ${top.map((x, i) => {
         const w = x.where[0];
         const vn = st.veiculos[w.v]?.nome || '';
-        return `<tr><td>${esc(x.rotulo)}</td><td class="n">${x.days.length}</td><td class="n">${fmtN(x.km, 1)}</td><td class="n">${fmtR(x.cost / x.days.length)}</td>
+        return `<tr><td>${esc(x.rotulo)}</td><td class="n">${x.days.length}</td><td class="n">${fmtN(x.km, 1)}</td><td class="n">${fmtR(x.fuel / x.days.length)}</td>
         <td class="small">${M.fmtCurto(prob.dias[w.d])}, ${esc(vn)}, entre ${vizinho(w.prevTask)} e ${vizinho(w.nextTask)}</td>
         <td><button class="b p" data-esc="${i}">Cadastrar</button></td></tr>`;
       }).join('')}</table>
-      <p class="small muted">Custo extra = combustível adicional (mais penalidades de jornada/capacidade, se houver) para encaixar o cliente no plano atual, sem mexer nos demais.
+      <p class="small muted">Combustível adicional para encaixar o cliente no plano atual, sem mexer nos demais. A ordem também considera jornada, capacidade e o balanceamento de horas.
       Depois do cadastro, a reotimização pode melhorar ainda mais o encaixe.</p>`;
     $('nvRes').querySelectorAll('[data-esc]').forEach(b => b.onclick = async () => {
       const x = top[Number(b.dataset.esc)];
@@ -932,7 +933,7 @@
     ['sabado', 'Trabalha aos sábados', 'checkbox'], ['precoGasolina', 'Preço da gasolina (R$/L)', 'number'], ['precoDiesel', 'Preço do diesel (R$/L)', 'number'],
     ['jornadaH', 'Jornada máxima por dia, incluindo a volta à garagem (h)', 'number'],
     ['jornadaAlvoH', 'Jornada-alvo (h): acima dela o otimizador tenta dividir o trabalho entre os veículos', 'number'],
-    ['Pfolga', 'Custo por minuto acima da jornada-alvo (R$) — maior = mais equilíbrio entre veículos', 'number'], ['tempoGaragem', 'Tempo na garagem por rota, se contar na jornada (min)', 'number'],
+    ['Pfolga', 'Custo por minuto acima da jornada-alvo (R$)', 'number'], ['Pbal', 'Balanceamento de horas entre veículos e dias (0 = desligado, 5 = recomendado, máximo 10)', 'number'], ['tempoGaragem', 'Tempo na garagem por rota, se contar na jornada (min)', 'number'],
     ['tempoParada', 'Tempo médio por parada (min) — clientes podem ter valor próprio', 'number'],
     ['velUrbana', 'Velocidade média entre paradas, até 10 km (km/h)', 'number'], ['velRodovia', 'Velocidade média em trechos longos, acima de 10 km (km/h)', 'number'],
     ['fatorDesvio', 'Fator de desvio da estimativa sem matriz das ruas (linha reta → ruas)', 'number'],

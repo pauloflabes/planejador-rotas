@@ -132,7 +132,7 @@
   // nome do motorista como aparece no meuResíduo (usado só no envio da rota)
   const MOTORISTAS = { CPN3G98: 'FABIANO', RUV0C87: 'SIDINEY' };   // só o primeiro nome: este código é público
   const PARAMS_PADRAO = {
-    precoGasolina: 6.39, precoDiesel: 6.29, jornadaH: 7, jornadaAlvoH: 6, Pfolga: 0.5, tempoParada: 6, velUrbana: 35, velRodovia: 85, tempoGaragem: 0,
+    precoGasolina: 6.39, precoDiesel: 6.29, jornadaH: 7, jornadaAlvoH: 6, Pfolga: 0.5, Pbal: 5, tempoParada: 6, velUrbana: 35, velRodovia: 85, tempoGaragem: 0,
     aviso: 5, penMudancaProx: 8, penMudancaLonge: 1.5, Pcap: 50, Ptime: 50, Pun: 400, Pgap: 4, Patraso: 150, atrasoMax: 5,
     tempoDiario: 60, tempoCompleto: 300, fatorDesvio: 1.35, seed: 7,
   };
@@ -371,6 +371,12 @@
       }
     }
 
+    // Balanceamento por horas. Trava: uma rota de jornada cheia custa no máximo Pbal × jornada², então esse valor é somado
+    // às penalidades de coleta não programada e de atraso. Assim o equilíbrio nunca compensa perder ou atrasar uma coleta.
+    const Pbal = Math.min(10, Math.max(0, Number(p.Pbal) || 0));
+    const trava = Pbal * p.jornadaH * p.jornadaH;
+    const Pun = p.Pun + trava, Patraso = p.Patraso + trava;
+
     const tasks = [], meta = [];
     const aviso = p.aviso;
     const locOf = new Map(clientes.map((c, i) => [c.id, i + 1]));
@@ -545,7 +551,7 @@
         let extra = 0;
         const limiteAtraso = limitado ? fimBloco : fim;
         // Mês e quinzena: como último recurso aceita qualquer dia útil do período, sempre mais barato que perder a coleta.
-        const penFora = (n) => (a.per ? Math.min(n * p.Patraso, p.Pun * 0.75 + n) : n * p.Patraso);
+        const penFora = (n) => (a.per ? Math.min(n * Patraso, Pun * 0.75 + n) : n * Patraso);
         const maxExtra = a.per ? Infinity : (p.atrasoMax || 0);
         for (let x = hi + 1; x <= limiteAtraso && extra < maxExtra; x++) {
           const s = dstr(x);
@@ -599,7 +605,7 @@
 
     const P = {
       n, dist, time, D, V, vehicles, avail, tasks, dayNum, coords, depot: coords[0],
-      params: { Pcap: p.Pcap, Ptime: p.Ptime, Pfolga: p.Pfolga, Pun: p.Pun, Pgap: p.Pgap, timeLimitMs: 1000 * p.tempoDiario, seed: p.seed },
+      params: { Pcap: p.Pcap, Ptime: p.Ptime, Pfolga: p.Pfolga, Pbal, Pun, Pgap: p.Pgap, timeLimitMs: 1000 * p.tempoDiario, seed: p.seed },
     };
     return { P, dias, ids, meta, fonte, faltantes, clientes, locOf };
   }
@@ -624,6 +630,10 @@
       }
       planoDias[dia][r.v] = { veiculoId: st.veiculos[r.v].id, clientes, km: r.km, min, kg, combustivel: r.fuel, extraMin: r.overMin, extraKg: r.overKg };
     }
+    // uso dos veículos: dias em que um deles ficou parado podendo rodar e horas previstas de cada um
+    const usados = new Array(dias.length).fill(0), livres = new Array(dias.length).fill(0), horas = new Array(P.V).fill(0);
+    for (const r of res.routes) { if (r.tasks.length) usados[r.d]++; if (P.avail[r.d * P.V + r.v]) livres[r.d]++; horas[r.v] += r.min / 60; }
+    const uso = { parcial: usados.filter((u, d) => u < livres[d]).length, horas: st.veiculos.map((v, i) => ({ nome: v.nome, h: horas[i] })) };
     const naoAlocadas = res.unassigned.map(t => ({ clienteId: meta[t].clienteId, janela: [dias[P.tasks[t].options[0][0]], dias[P.tasks[t].options[P.tasks[t].options.length - 1][0]]], tipo: meta[t].tipo }));
     st.plano = {
       geradoEm: new Date().toISOString(), primeiroDia: dias[0], ultimoDia: dias[dias.length - 1], dias: planoDias, naoAlocadas,
@@ -632,7 +642,7 @@
         extraMin: res.overMin, extraKg: res.overKg,
         rotasAcimaAlvo: res.routes.filter(r => r.acimaAlvo > 1).length, rotasUsadas: res.routes.filter(r => r.tasks.length).length, mudancas: res.changed.length, intervalosFora: res.gapIssues.length, atrasadas: (res.late || []).length,
         perdidas: res.lostVisits, visitas: res.routes.reduce((s, r) => s + r.tasks.length, 0), custo: res.cost,
-        referencia: res.baseline || null, fonteDistancias: prob.fonte, nDias: dias.length,
+        referencia: res.baseline || null, fonteDistancias: prob.fonte, nDias: dias.length, uso,
       },
       stats: res.stats,
     };

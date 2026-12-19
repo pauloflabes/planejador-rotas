@@ -12,7 +12,7 @@
  *  avail           Uint8Array D*V    (1 = veículo disponível no dia)
  *  tasks           [{loc, dem, svc, options:[[d,...],...], allowedV:[0|1..], prevOpt, changePen,
  *                    chainPrev, chainNext, gapMin, gapMax, targetOpt, init:{opt, v:[], ord:[]}|null}]
- *  params          {Pcap, Ptime, Pun, Pgap, timeLimitMs, maxIter, seed}
+ *  params          {Pcap, Ptime, Pbal, Pun, Pgap, timeLimitMs, maxIter, seed}
  */
 function SolverFactory() {
   'use strict';
@@ -56,6 +56,9 @@ function SolverFactory() {
       if (tt > veh.maxMin) c += (tt - veh.maxMin) * prm.Ptime;
       // balanceamento: rota acima da jornada-alvo custa um pouco (incentiva dividir o trabalho entre os veículos)
       if (veh.softMin && tt > veh.softMin) c += (Math.min(tt, veh.maxMin) - veh.softMin) * (prm.Pfolga || 0);
+      // balanceamento por horas: cresce com o quadrado da duração, então duas rotas de 3 h custam menos que uma de 6 h.
+      // Vale entre os veículos do mesmo dia e entre os dias (custo fictício, não é combustível).
+      if (prm.Pbal) c += prm.Pbal * (tt / 60) * (tt / 60);
       return c;
     }
 
@@ -613,7 +616,7 @@ function SolverFactory() {
       const cands = [];
       for (const rt of S.routes) {
         const veh = P.vehicles[rt.v];
-        if (rt.stops.length < 6 || rt.time <= (veh.softMin || veh.maxMin) * 0.85) continue;
+        if (rt.stops.length < 6 || rt.time <= (P.params.Pbal ? 150 : (veh.softMin || veh.maxMin) * 0.85)) continue;
         for (let v2 = 0; v2 < P.V; v2++) {
           if (v2 === rt.v || !P.avail[rt.d * P.V + v2]) continue;
           const r2 = S.routes[rt.d * P.V + v2];
@@ -778,7 +781,7 @@ function SolverFactory() {
     buildInitial(S, rand);
     const out = [];
     for (const c of candidates) {
-      let tot = 0, km = 0, ok = true;
+      let tot = 0, km = 0, fuel = 0, ok = true;
       const where = [];
       for (const d of c.days) {
         const x = S.bestDayInsLoc(c.loc, c.dem, c.svc, c.allowedV, d);
@@ -786,11 +789,12 @@ function SolverFactory() {
         const g = S.getIns();
         const rt = S.routes[d * P.V + g.v];
         const prevLoc = g.p > 0 ? rt.stops[g.p - 1].loc : 0, nextLoc = g.p < rt.stops.length ? rt.stops[g.p].loc : 0;
-        km += P.dist[prevLoc * P.n + c.loc] + P.dist[c.loc * P.n + nextLoc] - P.dist[prevLoc * P.n + nextLoc];
+        const dk = P.dist[prevLoc * P.n + c.loc] + P.dist[c.loc * P.n + nextLoc] - P.dist[prevLoc * P.n + nextLoc];
+        km += dk; fuel += dk * P.vehicles[g.v].costPerKm;
         tot += x;
         where.push({ d, v: g.v, pos: g.p, prevTask: g.p > 0 ? rt.stops[g.p - 1].t : -1, nextTask: g.p < rt.stops.length ? rt.stops[g.p].t : -1 });
       }
-      out.push({ ok, cost: tot, km, where });
+      out.push({ ok, cost: tot, km, fuel, where });
     }
     return out;
   }
