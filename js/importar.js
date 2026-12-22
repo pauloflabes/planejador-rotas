@@ -193,20 +193,22 @@
   }
   function km(a, b) { return Modelo.haversine(a, b); }
 
+  const ESTADOS = { SP: 'São Paulo', GO: 'Goiás', DF: 'Distrito Federal', MS: 'Mato Grosso do Sul', RJ: 'Rio de Janeiro', ES: 'Espírito Santo', BA: 'Bahia' };
   async function geocodificar(clientes, cache, aoProgresso, deveParar) {
     const centros = new Map();
     const alvo = clientes.filter(c => c.ativo && (!c.lat || !c.lng));
     let feitos = 0;
     for (const c of alvo) {
+      const estado = ESTADOS[c.uf] || 'Minas Gerais';
       if (deveParar && deveParar()) break;
       const k = chaveEndereco(c);
       let res = cache[k];
       if (!res) {
-        if (!centros.has(c.cidade)) { const g = await nominatim({ city: c.cidade, state: 'Minas Gerais' }); centros.set(c.cidade, g ? [+g.lat, +g.lon] : null); }
+        if (!centros.has(c.cidade)) { const g = await nominatim({ city: c.cidade, state: estado }); centros.set(c.cidade, g ? [+g.lat, +g.lon] : null); }
         const ctr = centros.get(c.cidade);
         const num = (c.numero || '').replace(/\D.*/, '');
-        const tent = [['rua', { street: `${num} ${c.rua}`.trim(), city: c.cidade, state: 'Minas Gerais' }], ['rua', { street: c.rua, city: c.cidade, state: 'Minas Gerais' }],
-          ['cep', c.cep ? { postalcode: c.cep, city: c.cidade } : null], ['bairro', { q: `${c.bairro}, ${c.cidade}, Minas Gerais` }]];
+        const tent = [['rua', { street: `${num} ${c.rua}`.trim(), city: c.cidade, state: estado }], ['rua', { street: c.rua, city: c.cidade, state: estado }],
+          ['cep', c.cep ? { postalcode: c.cep, city: c.cidade } : null], ['bairro', { q: `${c.bairro}, ${c.cidade}, ${estado}` }]];
         for (const [prec, p] of tent) {
           if (!p) continue;
           const g = await nominatim(p);

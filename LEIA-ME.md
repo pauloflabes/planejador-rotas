@@ -7,6 +7,8 @@ Otimização de rotas periódicas (PVRP) que roda inteiramente no navegador. Nã
 - `js/solver.js`: otimizador (ALNS + 2-opt/or-opt), executado em Web Worker.
 - `js/modelo.js`: calendário, feriados, frequências, dados fictícios e montagem do problema.
 - `js/sync.js`: armazenamento local, sincronização com Supabase, matriz OSRM e geocodificação.
+- `js/meuresiduo.js`: leitura das rotas realizadas e dos clientes do meuResíduo.
+- `supabase/functions/meuresiduo/index.ts`: função do Supabase que consulta a API do meuResíduo (guarda o token fora do navegador).
 - `js/app.js`: telas e fluxos.
 
 ## Como abrir
@@ -39,6 +41,25 @@ Otimização de rotas periódicas (PVRP) que roda inteiramente no navegador. Nã
 5. Aba **Histórico real**: compara as rotas de set–out com a ordem otimizada e com o plano.
 
 Para reimportar depois (relatórios novos), repita o passo 1: coordenadas, tolerâncias e ativações manuais são preservadas.
+
+## Leitura do meuResíduo (rotas realizadas e clientes)
+Em **Configurações → Sincronização → Leitura do meuResíduo**. Só consulta; nunca grava no meuResíduo. A primeira leitura (3 meses) é feita pelo botão e pede confirmação. Depois roda uma vez por dia, quando alguém com login abre o planejador, relendo os últimos 7 dias.
+
+**Regras:**
+- Visita com coleta ou com o motivo "Não gerou resíduos" conta como feita e atualiza a última coleta e a coleta avulsa.
+- "Fechada", ou outro motivo sem coleta, não conta: o cliente volta ao planejamento. Cliente confirmado que não aparece na rota só é tratado como não visitado se a rota do veículo estiver encerrada e completa no meuResíduo; senão, vale a confirmação e ele aparece na lista "sem registro".
+- Rotas de veículos que não estão em Configurações → Veículos são ignoradas (hoje, o CXK4E85). Cliente ativo que nos últimos 3 meses só foi atendido por esses veículos gera um aviso.
+- Cliente novo entra inativo, como "novo, revisar". A API não informa a frequência: ele só vai para as rotas depois que ela for escolhida.
+- Frequência, dias fixos, peso e localização do planejador nunca são alterados pela leitura. Inativação, reativação e mudança de endereço viram avisos, aplicados só com um clique.
+
+**Instalar (uma vez), no painel do Supabase (supabase.com → projeto do planejador):**
+1. **Edge Functions → Secrets**: crie o segredo `MEURESIDUO_TOKEN` com o token de meuResíduo → Configurações → Ambiente. O token não deve ir para o GitHub, para o planejador nem para mensagens.
+2. **Edge Functions → Deploy a new function → Via Editor**: dê o nome `meuresiduo`, apague o exemplo, cole todo o conteúdo de `supabase/functions/meuresiduo/index.ts` e clique em **Deploy function**.
+3. Nos detalhes da função, desligue **Verify JWT with legacy secret** (o nome pode variar). A própria função confere o login de quem chama; sem login válido, ela recusa.
+4. Em **Authentication → Sign In / Providers**, confirme que novos cadastros estão desativados: qualquer usuário do projeto pode ler os dados pela função.
+5. No planejador, exporte um backup e clique em **Fazer a primeira leitura (3 meses)**.
+
+Se o token for trocado no meuResíduo, basta atualizar o segredo.
 
 ## Enviar a rota confirmada ao meuResíduo
 A extensão fica na pasta `extensao-meuresiduo/` e funciona no Chrome e no Edge.

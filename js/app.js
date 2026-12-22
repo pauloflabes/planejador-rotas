@@ -1,7 +1,7 @@
 /* Interface do protótipo de otimização de rotas de coleta */
 (function () {
   'use strict';
-  const M = window.Modelo, A = window.Armazen, Sync = A.Sync;
+  const M = window.Modelo, A = window.Armazen, Sync = A.Sync, MR = window.MeuResiduo;
   const CORES = ['#2563eb', '#dc2626', '#16a34a', '#9333ea', '#ea580c', '#0891b2'];
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -200,6 +200,7 @@
   }
 
   function renderCabecalho() {
+    $('hojeRot').textContent = st.params.hoje === hojeReal() ? 'Data: ' : 'Data (simulada): ';
     $('hojeTxt').textContent = M.fmtCurto(st.params.hoje) + '/' + st.params.hoje.slice(0, 4);
     const t = $('syncTag');
     if (!Sync.ativo()) { t.textContent = 'somente local'; t.className = 'tag'; }
@@ -220,13 +221,15 @@
         <button class="b p" data-acao="login">Entrar</button><button class="b" data-acao="importar">Importar do meuResíduo</button></div>`;
     else if (!st.plano) h += `<div class="banner warn">Ainda não há plano de rotas. <button class="b p" data-acao="zero">Otimizar agora</button></div>`;
     else if (st.planoDesatualizado) h += `<div class="banner warn">Houve alterações desde a última otimização. <button class="b p" data-acao="quente">Reotimizar</button></div>`;
+    const nRev = st.clientes.filter(c => c.revisar).length, nAv = st.mr && st.mr.avisos ? st.mr.avisos.length : 0;
+    if (nRev || nAv) h += `<div class="banner warn">meuResíduo: ${[nRev ? `${nRev} cliente(s) novo(s) para revisar` : '', nAv ? `${nAv} aviso(s) de cadastro` : ''].filter(Boolean).join(' e ')}. <button class="b" data-acao="sync">Ver</button></div>`;
     if (conflitoSync) h += `<div class="banner warn">A nuvem tem uma versão mais nova (salva em ${new Date(conflitoSync).toLocaleString('pt-BR')}).
       <button class="b" data-acao="baixar">Carregar a versão da nuvem</button><button class="b" data-acao="forcar">Sobrescrever a nuvem com a minha</button></div>`;
     b.innerHTML = h;
     b.querySelectorAll('button').forEach(x => x.onclick = () => {
       const a = x.dataset.acao;
       if (a === 'zero') otimizar('zero', 'Primeiro plano');
-      else if (a === 'importar') irPara(a);
+      else if (a === 'importar' || a === 'sync') irPara(a);
       else if (a === 'login') abrirLogin();
       else if (a === 'quente') otimizar('quente', 'Alterações de cadastro');
       else if (a === 'baixar') baixarNuvem(true);
@@ -399,7 +402,8 @@
     const editavel = !rd.conf && diaAtual === proximoRevisar();
     if (editavel && (!edicao || edicao.dia !== diaAtual)) edicao = { dia: diaAtual, rotas: clone(rd.rotas), alterado: false };
     const rotas = editavel ? edicao.rotas : rd.rotas;
-    $('diaStatus').innerHTML = rd.conf ? `<span class="tag ok">${diaAtual <= st.params.hoje ? (rd.auto ? 'executada (simulação)' : 'executada') : 'confirmada'}</span>`
+    const real = rd.conf && st.confirmados[diaAtual].real;
+    $('diaStatus').innerHTML = rd.conf ? `<span class="tag ok">${diaAtual <= st.params.hoje ? (real ? 'executada, conferida com o meuResíduo' : rd.auto ? 'executada (simulação)' : 'executada') : 'confirmada'}</span>`
       : editavel ? '<span class="tag warn">revisão: ajuste e confirme</span>' : '<span class="tag">planejada (pode mudar nas próximas reotimizações)</span>';
 
     let h = '';
@@ -414,7 +418,7 @@
           const c = mapCli.get(cid) || {};
           const ctl = editavel ? `<select data-mv="${vi}:${i}" title="mover para outro veículo">${st.veiculos.map(x => `<option value="${x.id}" ${x.id === r.veiculoId ? 'selected' : ''}>${esc(x.nome.split(' (')[0])}</option>`).join('')}</select>
             <button class="x" data-rm="${vi}:${i}" title="retirar desta rota">✕</button>` : '';
-          return `<li><span class="i">${i + 1}</span><span class="nm">${esc(c.nome || cid)}<div class="small muted">${esc(M.FREQ[c.freq]?.nome || '')} · ${c.kg || 0} kg · ${esc(c.cidade || '')}</div></span>${ctl}</li>`;
+          return `<li><span class="i">${i + 1}</span><span class="nm">${esc(c.nome || cid)}<div class="small muted">${esc(M.FREQ[c.freq]?.nome || '')} · ${c.kg || 0} kg · ${esc(c.cidade || '')}${real && real.nao[cid] ? ` · <span class="bad">não coletado: ${esc(real.nao[cid])}</span>` : real && real.sem.includes(cid) ? ' · <span class="warn">sem registro no meuResíduo</span>' : ''}</div></span>${ctl}</li>`;
         }).join('')}</ol>
         ${r.clientes.length ? linksMaps(r) : ''}
         ${rd.conf && !rd.auto && r.clientes.length ? `<div class="row" style="margin:4px 0 10px"><button class="b" data-mr="${vi}">Enviar ao meuResíduo</button></div>` : ''}`;
@@ -619,7 +623,7 @@
     const q = $('cliBusca').value.trim().toLowerCase(), fq = $('cliFreq').value, tp = $('cliTipo').value, si = $('cliSit').value;
     const prox = proximasDatas();
     const lista = st.clientes.filter(c => (!q || (c.id + ' ' + c.nome + ' ' + c.cidade + ' ' + (c.razao || '')).toLowerCase().includes(q)) && (!fq || c.freq === fq) && (!tp || c.tipo === tp)
-      && (!si || (si === 'ativos' && c.ativo) || (si === 'inativos' && !c.ativo) || (si === 'geo' && c.ativo && (!M.temCoord(c) || (c.origem && GEO_RUIM.includes(c.geoPrecisao))))));
+      && (!si || (si === 'ativos' && c.ativo) || (si === 'inativos' && !c.ativo) || (si === 'revisar' && c.revisar) || (si === 'geo' && c.ativo && (!M.temCoord(c) || (c.origem && GEO_RUIM.includes(c.geoPrecisao))))));
     const nAt = st.clientes.filter(c => c.ativo).length;
     $('cliCont').textContent = `${lista.length} exibidos · ${nAt} ativos · ${st.clientes.length - nAt} inativos`;
     $('cliTab').innerHTML = `<tr><th>Código</th><th>Nome</th><th>Cidade</th><th>Frequência</th><th class="n">kg</th><th>Última coleta</th><th>Próximas (plano)</th><th>Local</th><th></th></tr>` +
@@ -628,10 +632,11 @@
         <td>${c.ultimaColeta ? M.fmtData(c.ultimaColeta) : (c.inicio ? 'início ' + M.fmtData(c.inicio) : '—')}</td>
         <td class="small">${(prox.get(c.id) || []).slice(0, 3).map(M.fmtCurto).join(', ') || '—'}</td>
         <td class="small">${geoTxt(c)}</td>
-        <td style="white-space:nowrap"><button class="b" data-ed="${esc(c.id)}">editar</button> <button class="b" data-at="${esc(c.id)}">${c.ativo ? 'inativar' : 'reativar'}</button></td></tr>`).join('');
+        <td style="white-space:nowrap"><button class="b" data-ed="${esc(c.id)}">editar</button> <button class="b" data-at="${esc(c.id)}">${c.revisar ? 'revisar' : c.ativo ? 'inativar' : 'reativar'}</button></td></tr>`).join('');
     $('cliTab').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => editarCliente(b.dataset.ed));
     $('cliTab').querySelectorAll('[data-at]').forEach(b => b.onclick = () => {
       const c = mapCli.get(b.dataset.at);
+      if (c.revisar) return editarCliente(c.id);
       c.ativo = !c.ativo; c.ativoManual = c.ativo; c.motivoInativo = c.ativo ? '' : 'Inativado manualmente';
       marcarDesatualizado(); renderClientes(); renderCabecalho();
     });
@@ -656,7 +661,7 @@
       <label class="f">Nome<input id="ceNome" value="${esc(c.nome)}" style="min-width:260px"></label>
       <label class="f">Cidade<input id="ceCid" value="${esc(c.cidade)}"></label>
       <label class="f">Tipo<select id="ceTipo"><option value="saude" ${c.tipo === 'saude' ? 'selected' : ''}>saúde</option><option value="industrial" ${c.tipo === 'industrial' ? 'selected' : ''}>industrial</option></select></label>
-      <label class="f">Frequência<select id="ceFreq">${Object.entries(M.FREQ).map(([k, f]) => `<option value="${k}" ${k === c.freq ? 'selected' : ''}>${f.nome}</option>`).join('')}</select></label>
+      <label class="f">Frequência<select id="ceFreq">${c.revisar ? '<option value="" selected>— escolha —</option>' : ''}${Object.entries(M.FREQ).map(([k, f]) => `<option value="${k}" ${k === c.freq && !c.revisar ? 'selected' : ''}>${f.nome}</option>`).join('')}</select></label>
       <label class="f">Tolerância ± dias<input id="ceTol" type="number" min="0" value="${c.tol === null || c.tol === undefined ? '' : c.tol}" placeholder="padrão ${M.FREQ[c.freq]?.tol}" style="width:90px"></label>
       <div class="f">Dias fixos da coleta<div class="row" style="gap:8px">${DIAS_FIXOS_OPC.map(w => `<label class="small"><input type="checkbox" data-cedia="${w}" ${(c.diasFixos || []).includes(w) ? 'checked' : ''}> ${M.DIAS_SEM[w]}</label>`).join('')}</div>
         <span class="small muted">${dicaDias(c)}</span></div>
@@ -665,7 +670,7 @@
       <label class="f">Última coleta<input id="ceUlt" type="date" value="${c.ultimaColeta || ''}"></label>
       <label class="f">Latitude<input id="ceLat" value="${c.lat}" style="width:110px"></label>
       <label class="f">Longitude<input id="ceLng" value="${c.lng}" style="width:110px"></label>
-      <label class="f">Ativo<input id="ceAtivo" type="checkbox" ${c.ativo ? 'checked' : ''}></label>
+      <label class="f">Ativo<input id="ceAtivo" type="checkbox" ${c.ativo || c.revisar ? 'checked' : ''}></label>
       </div>
       <div class="small muted" style="margin-top:6px">${esc(c.endereco || '')}${c.contrato ? ' · contrato: ' + esc(c.contrato) : ''}${c.geoPrecisao ? ' · localização: ' + esc(c.geoPrecisao) : ''}</div>
       <div id="ceMapa" class="map" style="height:300px;margin-top:8px"></div>
@@ -681,7 +686,9 @@
     mk.on('dragend', e => setP(e.target.getLatLng()));
     mp.on('click', e => { mk.setLatLng(e.latlng); setP(e.latlng); });
     $('ceFechar').onclick = () => { mp.remove(); box.style.display = 'none'; };
-    $('ceSalvar').onclick = () => {
+    $('ceSalvar').onclick = async () => {
+      if (c.revisar && $('ceAtivo').checked && !$('ceFreq').value) return alerta('Escolha a frequência de coleta (no contrato do cliente) antes de salvar.');
+      if (c.revisar) { delete c.revisar; delete c.parecido; if (!$('ceFreq').value) $('ceFreq').value = c.freq; }
       c.nome = $('ceNome').value; c.cidade = $('ceCid').value; c.tipo = $('ceTipo').value; c.freq = $('ceFreq').value;
       c.tol = $('ceTol').value === '' ? null : Number($('ceTol').value); c.kg = Number($('ceKg').value); c.servico = $('ceSvc').value === '' ? null : Number($('ceSvc').value);
       c.ultimaColeta = $('ceUlt').value || null;
@@ -691,6 +698,7 @@
       if (isFinite(la) && isFinite(ln) && (movido || la !== c.lat || ln !== c.lng)) { c.lat = la; c.lng = ln; c.geoPrecisao = 'manual'; }
       if (c.ativo !== $('ceAtivo').checked) { c.ativo = $('ceAtivo').checked; c.ativoManual = c.ativo; c.motivoInativo = c.ativo ? '' : 'Inativado manualmente'; }
       mp.remove(); box.style.display = 'none'; idxCli(); marcarDesatualizado(); renderClientes(); renderCabecalho();
+      await localizar(c);
     };
     box.scrollIntoView({ behavior: 'smooth' });
   }
@@ -1046,6 +1054,86 @@
     if ($('sbEnviar')) $('sbEnviar').onclick = () => { salvarCfg(); enviarNuvem(false); };
     if ($('sbBaixar')) $('sbBaixar').onclick = () => { salvarCfg(); baixarNuvem(true); };
     $('sbAuto').onchange = salvarCfg;
+    renderMR();
+  }
+
+  // ------------------------------------------------------------------ meuResíduo (rotas realizadas e clientes, só leitura)
+  let mrStatus = '', mrRodando = false;
+  async function chamarMR(corpo) {
+    let r;
+    try { r = await fetch(`${Sync.base()}/functions/v1/meuresiduo`, { method: 'POST', headers: await Sync.headers(), body: JSON.stringify(corpo) }); }
+    catch (e) { throw new Error(/sess|conectado/.test(e.message) ? e.message : 'não foi possível chamar a função "meuresiduo" no Supabase. Confira a internet e se ela já foi instalada.'); }
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 404 && !j.erro) throw new Error('a função "meuresiduo" ainda não foi instalada no Supabase (veja o passo a passo abaixo).');
+    if (!r.ok) throw new Error(j.erro || `a função respondeu com erro ${r.status}`);
+    if (!Array.isArray(j.itens)) throw new Error('resposta inesperada da função "meuresiduo".');
+    return j;
+  }
+  // Procura as coordenadas de um cliente ativo que ficou sem localização
+  async function localizar(c) {
+    if (!c.ativo || M.temCoord(c) || !c.rua) return;
+    try { await Importar.geocodificar([c], geoCache); gravarGeo(); idxCli(); marcarDesatualizado(); } catch (e) { console.warn(e); }
+    if (vista === 'clientes') renderClientes();
+  }
+  async function sincronizarMR(auto) {
+    if (mrRodando || !Sync.ativo()) return;
+    const primeira = !(st.mr && st.mr.ate), hoje = hojeReal();
+    if (auto && (primeira || st.mr.dia === hoje)) return;
+    if (st.params.hoje > hoje) {
+      if (auto || !confirm(`A data do planejador está adiantada (${M.fmtData(st.params.hoje)}, simulação). Voltar para hoje, ${M.fmtData(hoje)}, e sincronizar?`)) { mrStatus = 'Não sincronizado: a data simulada do planejador está à frente de hoje.'; if (vista === 'sync') renderMR(); return; }
+    }
+    mrRodando = true;
+    const diz = (t) => { mrStatus = t; if (vista === 'sync') renderMR(); };
+    diz('Conectando ao meuResíduo…');
+    try {
+      const per = MR.periodo(st, hoje);
+      const dados = await MR.baixar(chamarMR, per, diz);
+      if (!dados.clientes.length) throw new Error('o meuResíduo não devolveu nenhum cliente; nada foi alterado.');
+      while (ocupado) await new Promise(ok => setTimeout(ok, 500));     // espera uma otimização em andamento
+      if (primeira) {
+        const r = MR.aplicarTudo(clone(st), dados, per, hoje), s = r.resumo;
+        if (!confirm(`Leitura do meuResíduo, de ${M.fmtData(per.de)} a ${M.fmtData(per.ate)}:\n\n• ${s.visitas} visitas em ${s.rotas} rotas dos veículos do planejador\n• ${r.corrigidos} datas ou coletas avulsas atualizadas\n• ${s.novos} clientes novos para revisar\n• ${s.avisos} avisos de cadastro (nada muda sem o seu clique)\n\nAplicar ao planejador?`)) { diz('Leitura descartada: nada foi alterado.'); return; }
+      }
+      const r = MR.aplicarTudo(st, dados, per, hoje);
+      st.params.hoje = hoje;
+      if (r.corrigidos && st.plano) st.planoDesatualizado = true;
+      idxCli(); salvar(); mrStatus = '';
+      renderCabecalho(); renderBanner();
+      if (['painel', 'calendario', 'historico'].includes(vista)) renderVista();
+    } catch (e) { console.warn(e); mrStatus = 'Falha: ' + e.message; }
+    finally { mrRodando = false; if (vista === 'sync') renderMR(); }
+  }
+  const TXT_AVISO = {
+    inativo: () => ['está inativo no meuResíduo', 'Inativar'],
+    reativado: () => ['voltou a ficar ativo no meuResíduo', 'Reativar'],
+    outroVeiculo: (a) => [`nos últimos 3 meses só foi atendido pelo veículo ${a.placa}, fora do planejador`, 'Tirar das rotas'],
+    endereco: (a) => [`tem outro endereço no meuResíduo: ${[a.novo.rua, a.novo.bairro, a.novo.cidade].filter(Boolean).join(' — ')}`, 'Usar o novo'],
+  };
+  function renderMR() {
+    const d = MR.dados(st), s = d.resumo, box = $('mrCfg');
+    const novos = st.clientes.filter(c => c.revisar);
+    const lista = (t, xs) => (xs.length ? `<details style="margin-top:8px"><summary>${t} (${xs.length})</summary><ul class="small">${xs.map(x => `<li>${M.fmtData(x.dia)} · ${esc(nomeCli(x.id))}${x.motivo ? ' — ' + esc(x.motivo) : ''}</li>`).join('')}</ul></details>` : '');
+    box.innerHTML = `<p class="small muted">Lê do meuResíduo as rotas realizadas e os clientes. Não grava nada lá. Depois da primeira leitura, roda sozinho uma vez por dia, quando alguém com login abre o planejador.</p>
+      <div class="row"><button class="b p" id="mrSync" ${mrRodando || !Sync.ativo() ? 'disabled' : ''}>${d.ate ? 'Sincronizar agora' : 'Fazer a primeira leitura (3 meses)'}</button>
+        <span class="small ${/^Falha/.test(mrStatus) ? 'bad' : 'muted'}" aria-live="polite">${esc(mrStatus || (!Sync.ativo() ? 'Entre com seu login para sincronizar.' : d.em ? 'Última leitura: ' + new Date(d.em).toLocaleString('pt-BR') : ''))}</span></div>
+      ${s ? `<p class="small">De ${M.fmtData(s.de)} a ${M.fmtData(s.ate)}: ${s.visitas} visitas em ${s.rotas} rotas, ${s.feitas} feitas.${Object.keys(s.foraVeiculo).length ? ' <span class="muted">Ignoradas, de veículos fora do planejador: ' + Object.entries(s.foraVeiculo).map(([p, n]) => `${esc(p)} (${n})`).join(', ') + '.</span>' : ''}</p>
+        ${lista('Visitas não feitas, que voltam ao planejamento', s.naoFeitas)}${lista('Confirmadas no planejador, mas sem registro no meuResíduo', s.semRegistro)}` : ''}
+      ${novos.length ? `<h3>Clientes novos para revisar (${novos.length})</h3><p class="small muted">O meuResíduo não informa a frequência: consulte o contrato. O cliente só entra nas rotas depois disso.</p>
+        <table><tr><th>Código</th><th>Nome</th><th>Cidade</th><th>Cadastro</th><th>Última coleta</th><th></th></tr>${novos.map(c => { const a = d.atend[c.id] || {}; return `<tr><td>${esc(c.id)}</td><td>${esc(c.nome)}${c.parecido ? `<div class="small warn">parecido com ${esc(c.parecido)}, já cadastrado aqui</div>` : ''}${a.fora && !a.nosso ? `<div class="small muted">atendido pelo ${esc(a.placa)}, fora do planejador</div>` : ''}</td><td>${esc(c.cidade)}</td><td>${c.cadastro ? M.fmtData(c.cadastro) : '—'}</td><td>${c.ultimaColeta ? M.fmtData(c.ultimaColeta) : '—'}</td>
+          <td style="white-space:nowrap"><button class="b" data-mrrev="${esc(c.id)}">Revisar</button> <button class="b" data-mrfora="${esc(c.id)}">Deixar fora</button></td></tr>`; }).join('')}</table>` : ''}
+      ${d.avisos.length ? `<h3>Avisos de cadastro (${d.avisos.length})</h3><table>${d.avisos.map((a, i) => { const [t, b] = TXT_AVISO[a.tipo](a); return `<tr><td><b>${esc(nomeCli(a.clienteId))}</b> <span class="muted">(${esc(a.clienteId)})</span> ${esc(t)}</td><td style="white-space:nowrap"><button class="b" data-mrsim="${i}">${b}</button> <button class="b" data-mrnao="${i}">Ignorar</button></td></tr>`; }).join('')}</table>` : ''}
+      <details style="margin-top:10px"><summary><b>Como instalar (uma vez)</b></summary><p class="small">O passo a passo está no arquivo LEIA-ME, em "Leitura do meuResíduo". O token do meuResíduo é cadastrado só no Supabase; não o digite no planejador.</p></details>`;
+    $('mrSync').onclick = () => sincronizarMR(false);
+    box.querySelectorAll('[data-mrrev]').forEach(b => b.onclick = () => { irPara('clientes'); editarCliente(b.dataset.mrrev); });
+    box.querySelectorAll('[data-mrfora]').forEach(b => b.onclick = () => { const c = mapCli.get(b.dataset.mrfora); delete c.revisar; c.ativo = false; c.ativoManual = false; c.motivoInativo = 'Deixado fora das rotas na revisão'; salvar(); renderMR(); renderBanner(); });
+    const resolver = async (i, sim) => {
+      const a = d.avisos[i], c = mapCli.get(a.clienteId), mudou = MR.resolverAviso(st, a.id, sim);
+      idxCli(); if (mudou) marcarDesatualizado(); else salvar();
+      renderMR(); renderBanner(); renderCabecalho();
+      if (mudou && c) await localizar(c);
+    };
+    box.querySelectorAll('[data-mrsim]').forEach(b => b.onclick = () => resolver(Number(b.dataset.mrsim), true));
+    box.querySelectorAll('[data-mrnao]').forEach(b => b.onclick = () => resolver(Number(b.dataset.mrnao), false));
   }
   async function enviarNuvem(forcar) {
     if (!Sync.ativo()) return;
@@ -1069,7 +1157,7 @@
         // nuvem vazia: envia o que houver aqui (nunca um estado em branco)
         if (!vazioLocal) { await Sync.enviar(st, true); res = 'enviou'; } else res = 'vazio';
       } else if (substituirSempre || vazioLocal || (dados.atualizadoEm > st.atualizadoEm && confirm('A nuvem tem uma versão mais recente dos dados. Carregar?'))) {
-        st = dados; idxCli(); A.Local.salvar(st); edicao = null; res = 'baixou';
+        st = M.migrar(dados); idxCli(); A.Local.salvar(st); edicao = null; res = 'baixou';
       } else res = 'mantido';
     } catch (e) { syncErro = 'erro'; console.warn(e); res = 'erro'; }
     renderTudo();
@@ -1109,7 +1197,7 @@
       const r = await baixarNuvem(false);
       if (r === 'erro') throw new Error('login feito, mas não foi possível ler os dados. Confira se o código SQL foi executado no Supabase.');
       fecharLogin();
-      if (r === 'vazio') irPara('importar');
+      if (r === 'vazio') irPara('importar'); else sincronizarMR(true);
     } catch (err) {
       $('lgMsg').className = 'small bad'; $('lgMsg').textContent = 'Não foi possível entrar: ' + traduzErro(err.message);
       if (/api key|conex/i.test(traduzErro(err.message))) { $('lgSrv').style.display = ''; $('lgSrv').open = true; }
@@ -1277,7 +1365,7 @@
       const d = JSON.parse(await f.text());
       if (!d.clientes || !d.veiculos) throw new Error('arquivo não reconhecido');
       if (!confirm(`Substituir os dados atuais por ${d.clientes.length} clientes do arquivo?`)) return;
-      st = d; idxCli(); edicao = null; salvar(); renderTudo();
+      st = M.migrar(d); idxCli(); edicao = null; salvar(); renderTudo();
     } catch (err) { alerta('Falha ao importar: ' + err.message); }
     e.target.value = '';
   };
@@ -1293,7 +1381,7 @@
   // ------------------------------------------------------------------ início
   renderTudo();
   (async () => {
-    if (Sync.ativo()) await baixarNuvem(false);
+    if (Sync.ativo()) { const r = await baixarNuvem(false); if (r !== 'erro' && r !== 'vazio') await sincronizarMR(true); }
     else if (!st.clientes.length && !semLoginNestaSessao()) abrirLogin();
   })();
   window.__app = { get st() { return st; }, otimizar };

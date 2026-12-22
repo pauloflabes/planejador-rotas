@@ -109,7 +109,7 @@ svg text { fill: var(--muted); font-size: 11px; }
   <img src="img/logo.jpg" alt="Ambiental Transportes" class="logo">
   <h1>Planejamento de Rotas</h1>
   <span class="sp"></span>
-  <span class="small muted">Data (simulada): <b id="hojeTxt"></b></span>
+  <span class="small muted"><span id="hojeRot">Data: </span><b id="hojeTxt"></b></span>
   <button class="b" id="btnAvancar" title="Simula a passagem do dia: a rota planejada é considerada executada">Avançar dia ▸</button>
   <span class="tag" id="syncTag">somente local</span>
 </header>
@@ -188,7 +188,7 @@ svg text { fill: var(--muted); font-size: 11px; }
         <label class="f">Buscar<input id="cliBusca" placeholder="nome, código, cidade"></label>
         <label class="f">Frequência<select id="cliFreq"><option value="">todas</option></select></label>
         <label class="f">Tipo<select id="cliTipo"><option value="">todos</option><option value="saude">saúde</option><option value="industrial">industrial</option></select></label>
-        <label class="f">Situação<select id="cliSit"><option value="ativos">ativos</option><option value="inativos">inativos</option><option value="geo">ativos com localização a conferir</option><option value="">todos</option></select></label>
+        <label class="f">Situação<select id="cliSit"><option value="ativos">ativos</option><option value="inativos">inativos</option><option value="revisar">novos a revisar</option><option value="geo">ativos com localização a conferir</option><option value="">todos</option></select></label>
         <span class="small muted" id="cliCont"></span>
       </div>
       <div class="tbl"><table id="cliTab"></table></div>
@@ -307,6 +307,7 @@ svg text { fill: var(--muted); font-size: 11px; }
 
   <section id="v-sync">
     <div class="subtabs"><button data-v="config">Parâmetros e dados</button><button data-v="veiculos">Veículos</button><button data-v="feriados">Feriados</button><button data-v="sync">Sincronização</button><button data-v="importar">Importar meuResíduo</button></div>
+    <div class="card"><h2>Leitura do meuResíduo</h2><div id="mrCfg"></div></div>
     <div class="card"><h2>Sincronização (Supabase, plano gratuito)</h2><div id="syncCfg"></div></div>
   </section>
 
@@ -365,10 +366,11 @@ svg text { fill: var(--muted); font-size: 11px; }
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="js/solver.js?v=20261219a"></script>
-<script src="js/modelo.js?v=20261219a"></script>
-<script src="js/sync.js?v=20261219a"></script>
-<script src="js/importar.js?v=20261219a"></script>
-<script src="js/app.js?v=20261219a"></script>
+<script src="js/solver.js?v=20261222a"></script>
+<script src="js/modelo.js?v=20261222a"></script>
+<script src="js/sync.js?v=20261222a"></script>
+<script src="js/importar.js?v=20261222a"></script>
+<script src="js/meuresiduo.js?v=20261222a"></script>
+<script src="js/app.js?v=20261222a"></script>
 </body>
 </html>
